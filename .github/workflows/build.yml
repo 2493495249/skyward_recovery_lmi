@@ -1,0 +1,96 @@
+name: Build latest Skyward for lmi
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'scripts/repack.py'
+      - 'devices/lmi.toml'
+      - 'patches/**'
+  schedule:
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Skyward upstream ref (default: main)'
+        required: false
+        default: 'main'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Skyward lmi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      REF: ${{ inputs.ref || 'main' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Clone Skyward upstream
+        run: git clone --depth=1 --branch "$REF" https://github.com/kirklin/skyward.git upstream
+
+      - name: Apply lmi patch
+        run: git -C upstream apply "$GITHUB_WORKSPACE/patches/0001-skip-detach-on-boot-partitions.patch"
+
+      - name: Keep lmi version label
+        run: |
+          python3 - <<'PY'
+          p = 'upstream/Cargo.toml'
+          s = open(p).read()
+          s = s.replace('version = "0.6.1"', 'version = "0.6.2"', 1)
+          open(p, 'w').write(s)
+          PY
+
+      - name: Install Rust toolchain
+        working-directory: upstream
+        run: rustup toolchain install
+
+      - name: Install Android NDK r29
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          add-to-path: false
+
+      - name: Point cargo-ndk at the NDK
+        run: echo "ANDROID_NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build Skyward service (aarch64-linux-android)
+        working-directory: upstream
+        run: cargo ndk -t arm64-v8a --platform 30 build --release -p skyward
+
+      - name: Install cpio
+        run: sudo apt-get update && sudo apt-get install -y cpio
+
+      - name: Download lmi base image
+        run: |
+          curl -fL -o base.img \
+            https://github.com/2493495249/skyward_recovery_lmi/releases/download/v0.6.2-lmi/skyward-lmi-0.6.2.img
+          echo "68183a8fc4a9c3f02e664280a769654cf8caa4e9fdd31607b5bc76cb0e358fc7  base.img" | sha256sum -c -
+
+      - name: Repack image with new Skyward binary
+        run: |
+          mkdir -p out
+          sudo python3 scripts/repack.py base.img \
+            upstream/target/aarch64-linux-android/release/skyward \
+            out/skyward-lmi-latest.img devices/lmi.toml
+          (cd out && sha256sum skyward-lmi-latest.img > skyward-lmi-latest.img.sha256)
+          ls -l out
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyward-lmi-${{ github.run_number }}
+          path: |
+            out/skyward-lmi-latest.img
+            out/skyward-lmi-latest.img.sha256
+          if-no-files-found: error
+          retention-days: 30
