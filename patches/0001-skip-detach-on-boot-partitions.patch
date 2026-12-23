@@ -1,0 +1,35 @@
+diff --git a/crates/skyward-install/src/run.rs b/crates/skyward-install/src/run.rs
+index 1b1517b..58e586c 100644
+--- a/crates/skyward-install/src/run.rs
++++ b/crates/skyward-install/src/run.rs
+@@ -862,7 +862,12 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
+             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
+             let device = dir.join(&partition);
+             image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
+-            detach_once(ctx)?;
++            // A boot, vendor_boot, dtbo or vbmeta partition is not an
++            // installed-system partition the recovery runs from, so writing
++            // it need not take the installed system off its mount points.
++            if !matches!(image.kind, ImageKind::Boot { .. } | ImageKind::VendorBoot | ImageKind::Dtbo | ImageKind::Vbmeta) {
++                detach_once(ctx)?;
++            }
+             write_image(ctx, &mut file, layout, &[device], false)?;
+         }
+         Place::Logical => {
+diff --git a/crates/skyward-vab/src/partitions.rs b/crates/skyward-vab/src/partitions.rs
+index bc897b9..7019b0b 100644
+--- a/crates/skyward-vab/src/partitions.rs
++++ b/crates/skyward-vab/src/partitions.rs
+@@ -483,8 +483,11 @@ pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
+     for m in mounted_partitions(slot)?.into_iter().rev() {
+         if busy.contains(&m.mount_point) {
+             mount::umount_detach_over(&m.mount_point)?;
++        } else if mount::umount_over(&m.mount_point).is_err() {
++            // A holder `services::pin` did not account for still keeps the
++            // mount; detach it so the install is not stopped by it.
++            mount::umount_detach_over(&m.mount_point)?;
+         } else {
+-            mount::umount_over(&m.mount_point)?;
+             snapshots::unmap_snapshot(&m.partition)?;
+         }
+     }
