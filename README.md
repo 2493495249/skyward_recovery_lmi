@@ -18,7 +18,7 @@ Skyward 是用 Rust 从零实现的 Android Recovery（上游 [kirklin/skyward](
 ## 当前发布镜像
 
 - Release：**v0.6.2-lmi**，`skyward-lmi-0.6.2.img`
-- 内核：`4.19.325-fuzhi-20261026+`
+- 内核：`4.19.325`
 - SM8250、A-only、独立 recovery 分区
 - 功能：刷 zip / 分区、MTP、截图、日志、振动（aw8697）
 - 暂不支持：WLAN、OTA
