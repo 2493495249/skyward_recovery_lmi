@@ -1,28 +1,14 @@
 #!/bin/sh
-# Build a Skyward image for lmi.
-# Usage: ./build.sh <stock-recovery.img> <kernel Image or boot.img>
+# Manual build helper for lmi. Requires: Rust 1.100 + Android NDK r29 + cargo-ndk,
+# and a copy of the lmi base image (skyward-lmi-0.6.2.img from Releases).
 set -e
-STOCK=${1:?usage: build.sh <stock-recovery.img> <kernel Image or boot.img>}
-KERNEL=${2:?usage: build.sh <stock-recovery.img> <kernel Image or boot.img>}
+BASE=${1:-skyward-lmi-0.6.2.img}
+SRC=${2:-skyward}
+OUT=${3:-skyward-lmi-latest.img}
 
-NDK=${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME (Android NDK r29)}
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+[ -f "$BASE" ] || { echo "missing base image: $BASE"; exit 1; }
+[ -d "$SRC" ] || { echo "missing Skyward source: $SRC"; exit 1; }
+[ -x "$SRC/target/aarch64-linux-android/release/skyward" ] || { echo "build Skyward first (cargo ndk ...)"; exit 1; }
 
-cargo ndk -t arm64-v8a --platform 30 build --release -p skyward
-cargo build --release -p skyward-pack
-
-case "$KERNEL" in
-  *.img) KERNEL_ARGS="--kernel $KERNEL --keep-cmdline" ;;
-  *)     KERNEL_ARGS="--kernel-blob $KERNEL" ;;
-esac
-
-./target/release/skyward-pack recovery \
-  --stock "$STOCK" \
-  --custom-ramdisk \
-  $KERNEL_ARGS \
-  --binary target/aarch64-linux-android/release/skyward \
-  --config devices/lmi.toml \
-  --font resources/fonts/MiSansVF.ttf \
-  --mono resources/fonts/KirkMono-Regular.ttf \
-  --mono-license resources/fonts/KirkMono-OFL.txt \
-  --out skyward-lmi.img
+python3 scripts/repack.py "$BASE" "$SRC/target/aarch64-linux-android/release/skyward" "$OUT" devices/lmi.toml
+sha256sum "$OUT"
